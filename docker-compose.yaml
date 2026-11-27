@@ -1,0 +1,109 @@
+services:
+  nginx:
+    image: nginx:alpine
+    container_name: nc_nginx
+    restart: unless-stopped
+    depends_on:
+      - nextcloud
+      - onlyoffice
+      - drawio
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      - ./nginx/certs:/etc/nginx/certs:ro
+    networks:
+      - frontend
+      - backend
+
+  db:
+    image: mariadb:lts
+    container_name: nc_db
+    restart: unless-stopped
+    command: --transaction-isolation=READ-COMMITTED
+    environment:
+      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD}
+      - MYSQL_PASSWORD=${MYSQL_PASSWORD}
+      - MYSQL_DATABASE=${MYSQL_DATABASE}
+      - MYSQL_USER=${MYSQL_USER}
+      - TZ=${TZ}
+    volumes:
+      - db_data:/var/lib/mysql
+    networks:
+      - backend
+
+  redis:
+    image: redis:alpine
+    container_name: nc_redis
+    restart: unless-stopped
+    networks:
+      - backend
+
+  nextcloud:
+    image: nextcloud:apache
+    container_name: nc_app
+    restart: unless-stopped
+    depends_on:
+      - db
+      - redis
+    environment:
+      - MYSQL_HOST=db
+      - MYSQL_DATABASE=${MYSQL_DATABASE}
+      - MYSQL_USER=${MYSQL_USER}
+      - MYSQL_PASSWORD=${MYSQL_PASSWORD}
+      - REDIS_HOST=redis
+      - NEXTCLOUD_TRUSTED_DOMAINS=cloud.osergey.com,localhost
+      - OVERWRITEPROTOCOL=https
+      - TRUSTED_PROXIES=172.16.0.0/12
+      - TZ=${TZ}
+    volumes:
+      - nextcloud_data:/var/www/html
+    networks:
+      - backend
+    extra_hosts:
+      - "office.osergey.com:host-gateway"
+
+  onlyoffice:
+    image: onlyoffice/documentserver:latest
+    container_name: nc_onlyoffice
+    restart: unless-stopped
+    depends_on:
+      - nextcloud
+    extra_hosts:
+      - "cloud.osergey.com:host-gateway"
+    environment:
+      - JWT_ENABLED=true
+      - JWT_SECRET=${JWT_SECRET}
+      - JWT_HEADER=Authorization
+      - TZ=${TZ}
+    volumes:
+      - onlyoffice_logs:/var/log/onlyoffice
+      - onlyoffice_data:/var/www/onlyoffice/Data
+      - onlyoffice_lib:/var/lib/onlyoffice
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1/healthcheck | grep -q true"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 180s
+
+  drawio:
+    image: jgraph/drawio:latest
+    container_name: nc_drawio
+    restart: unless-stopped
+    networks:
+      - backend
+
+volumes:
+  db_data:
+  nextcloud_data:
+  onlyoffice_logs:
+  onlyoffice_data:
+  onlyoffice_lib:
+
+networks:
+  frontend:
+  backend:
